@@ -47,3 +47,6 @@ export interface Photo {
   /** 存 ArrayBuffer 而非 Blob，避開 Safari 在 IndexedDB 存取 Blob 的相容性問題 */
   data: ArrayBuffer
 }
+/** 使用者自訂、自己準備的獎品 */
+export interface Reward { id: string; name: string; cards: number }
+export interface Redemption { id: string; name: string; cards: number; date: string; createdAt: number }

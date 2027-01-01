@@ -7,7 +7,7 @@ import { MEALS, type Photo } from './types'
 
 z.config({ jitless: true })
 
-export const BACKUP_VERSION = 1
+export const BACKUP_VERSION = 2
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const num = z.number().min(0)
 const macros = { kcal: num, protein: num, fat: num, carbs: num }
@@ -33,6 +33,9 @@ const Backup = z.object({
   body: z.array(z.object({ date: day, weight: num.optional(), fatPct: num.optional(), waist: num.optional() })),
   water: z.array(z.object({ id, date: day, ml: num, createdAt: num })),
   workouts: z.array(z.object({ id, date: day, type: z.string(), minutes: num, note: z.string() })),
+  /** 第 1 版備份沒有這兩項 */
+  rewards: z.array(z.object({ id, name: z.string(), cards: z.number().int().min(1) })).optional(),
+  redemptions: z.array(z.object({ id, name: z.string(), cards: z.number().int().min(1), date: day, createdAt: num })).optional(),
   /** null 代表快速備份，不含照片 */
   photos: z.array(photoMeta).nullable(),
 })
@@ -61,6 +64,8 @@ async function collect(withPhotos: boolean): Promise<{ data: BackupData; photos:
       body: await db.body.toArray(),
       water: await db.water.toArray(),
       workouts: await db.workouts.toArray(),
+      rewards: await db.rewards.toArray(),
+      redemptions: await db.redemptions.toArray(),
       photos: withPhotos ? photos.map(({ data: _d, ...m }) => m as z.infer<typeof photoMeta>) : null,
     }
     return { data, photos }
@@ -121,6 +126,14 @@ export function restoreBackup({ data, photos }: ParsedBackup) {
     await db.body.bulkPut(data.body)
     await db.water.bulkPut(data.water)
     await db.workouts.bulkPut(data.workouts)
+    if (data.rewards) {
+      await db.rewards.clear()
+      await db.rewards.bulkPut(data.rewards)
+    }
+    if (data.redemptions) {
+      await db.redemptions.clear()
+      await db.redemptions.bulkPut(data.redemptions)
+    }
     if (photos) {
       await db.photos.clear()
       await db.photos.bulkPut(photos)

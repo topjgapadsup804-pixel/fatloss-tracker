@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Body, Favorite, Food, Meal, Photo, Profile, Target, Water, Workout } from './types'
+import type { Body, Favorite, Food, Meal, Photo, Profile, Redemption, Reward, Target, Water, Workout } from './types'
 import { addDays } from './dates'
+import { progress, totalMeters, wallet } from './game'
 
 export type AiModel = 'claude-opus-5-6' | 'claude-sonnet-5-6'
 export interface KV {
@@ -21,9 +22,11 @@ class DB extends Dexie {
   water!: EntityTable<Water, 'id'>
   workouts!: EntityTable<Workout, 'id'>
   photos!: EntityTable<Photo, 'id'>
+  rewards!: EntityTable<Reward, 'id'>
+  redemptions!: EntityTable<Redemption, 'id'>
   constructor() {
     super('fatloss')
-    // 之後改結構時新增 version(2).stores().upgrade()，不要修改或刪除這一版，舊資料才會自動升級。
+    // 之後改結構時新增 version(3).stores().upgrade()，不要修改或刪除既有版本，舊資料才會自動升級。
     this.version(1).stores({
       kv: 'key',
       targets: 'effectiveDate',
@@ -34,6 +37,7 @@ class DB extends Dexie {
       workouts: 'id, date',
       photos: 'id, date, kind',
     })
+    this.version(2).stores({ rewards: 'id', redemptions: 'id, date' })
   }
 }
 export const db = new DB()
@@ -100,6 +104,17 @@ export function saveBodyPhoto(photo: Photo) {
       .primaryKeys()
     await db.photos.bulkDelete(old)
     await db.photos.put(photo)
+  })
+}
+
+/** 兌換前在交易內重新計算點數，避免連點造成重複扣點。 */
+export function redeem(reward: Reward, date: string): Promise<boolean> {
+  return db.transaction('rw', [db.foods, db.water, db.workouts, db.targets, db.redemptions], async () => {
+    const total = totalMeters(await db.foods.toArray(), await db.water.toArray(), await db.workouts.toArray(), await db.targets.toArray())
+    const { fullCards } = wallet(progress(total).stamps, await db.redemptions.toArray())
+    if (fullCards < reward.cards) return false
+    await db.redemptions.add({ id: newId(), name: reward.name, cards: reward.cards, date, createdAt: Date.now() })
+    return true
   })
 }
 

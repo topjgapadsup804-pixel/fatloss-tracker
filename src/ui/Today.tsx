@@ -3,14 +3,17 @@ import { useState } from 'react'
 import { parseNum, sumMacros, targetFor } from '../lib/calc'
 import { addDays, diffDays, label } from '../lib/dates'
 import { db, newId, saveBody, saveBodyPhoto } from '../lib/db'
+import { TASK_M, tasksFor, type Progress } from '../lib/game'
 import { ANGLES, MEALS, type Angle, type Body, type Food, type Meal, type Workout } from '../lib/types'
-import { Bar, Choices, errorText, Field, fmt, PhotoImg, PhotoPicker, PrivatePhoto, Sheet } from './common'
+import { Choices, errorText, Field, fmt, Icon, kg, PhotoImg, PhotoPicker, PrivatePhoto, Sheet } from './common'
 import { MealSheet } from './MealSheet'
+import { Mountain } from './Mountain'
 
-type Open = { kind: 'meal'; food?: Food } | { kind: 'body' } | { kind: 'water' } | { kind: 'workout'; workout?: Workout } | { kind: 'photos' }
+type Open = { kind: 'meal'; food?: Food; photo?: ArrayBuffer } | { kind: 'body' } | { kind: 'water' } | { kind: 'workout'; workout?: Workout } | { kind: 'photos' }
 
-export function Today({ date, today, setDate, backupDays, goSettings }: { date: string; today: string; setDate: (d: string) => void; backupDays: number; goSettings: () => void }) {
+export function Today({ date, today, setDate, backupDays, climb, goSettings }: { date: string; today: string; setDate: (d: string) => void; backupDays: number; climb: Progress; goSettings: () => void }) {
   const [open, setOpen] = useState<Open>()
+  const [error, setError] = useState('')
   const d = useLiveQuery(async () => {
     const [targets, foods, water, workouts, body, lastWaist, lastWeight, bodyPhotos] = await Promise.all([
       db.targets.toArray(),
@@ -33,51 +36,53 @@ export function Today({ date, today, setDate, backupDays, goSettings }: { date: 
   const waistDue = isToday && (!d.lastWaist || diffDays(d.lastWaist.date, today) >= 7)
   const photoDue = isToday && (!d.lastPhoto || diffDays(d.lastPhoto, today) >= 14)
 
+  const tasks = tasksFor({ foods: d.foods, water: d.water, workouts: d.workouts, target: t })
+  const done = tasks.filter((x) => x.done).length
+  const act: Record<string, () => void> = {
+    meals: () => setOpen({ kind: 'meal' }), protein: () => setOpen({ kind: 'meal' }),
+    water: () => setOpen({ kind: 'water' }), move: () => setOpen({ kind: 'workout' }),
+  }
+
   return (
-    <main>
+    <main className="today">
       <nav className="datebar" aria-label="切換日期">
         <button aria-label="前一天" onClick={() => setDate(addDays(date, -1))}>‹</button>
         <label>{label(date, today)}<input type="date" aria-label="選擇日期" value={date} max={today} onChange={(e) => e.target.value && e.target.value <= today && setDate(e.target.value)} /></label>
         <button aria-label="後一天" disabled={isToday} onClick={() => setDate(addDays(date, 1))}>›</button>
       </nav>
-      {backupDays > 7 && <button className="notice row-btn" onClick={goSettings}>已經 {backupDays} 天沒有備份，前往備份</button>}
 
-      <section aria-label="熱量">
-        <p className="cap">{left >= 0 ? '還可以吃' : '比目標多'}</p>
-        <p className="hero">{fmt(Math.abs(left))}<small> kcal</small></p>
-        <p className="sub">已吃 {fmt(sum.kcal)}／目標 {fmt(t?.kcal ?? 0)} kcal</p>
-        <Bar label="熱量" value={sum.kcal} max={t?.kcal ?? 0} />
-      </section>
-      <section aria-label="營養素" className="macros">
-        {([['蛋白質', sum.protein, t?.protein], ['脂肪', sum.fat, t?.fat], ['碳水', sum.carbs, t?.carbs]] as const).map(([n, v, m]) => (
-          <div key={n}><p className="between"><span>{n}</span><span>{fmt(v)}／{fmt(m ?? 0)} g</span></p><Bar label={n} value={v} max={m ?? 0} /></div>
-        ))}
-      </section>
-
-      <div className="grid2">
-        <button className="tile" onClick={() => setOpen({ kind: 'body' })}>
-          <span className="cap">體重</span>
-          {d.body?.weight ? <span><b>{fmt(d.body.weight, 1)}</b> kg</span> : <span className="accent">點此記錄</span>}
-          {!d.body?.weight && d.lastWeight && <span className="sub">上次 {fmt(d.lastWeight.weight!, 1)} kg</span>}
-        </button>
-        <button className="tile" onClick={() => setOpen({ kind: 'water' })}>
-          <span className="cap">飲水</span><span><b>{fmt(water)}</b> ml</span><span className="sub">目標 {fmt(t?.water ?? 0)}</span>
-        </button>
-      </div>
-      <div className="grid2">
-        <button className="btn" onClick={() => setOpen({ kind: 'meal' })}>新增飲食</button>
-        <button className="btn soft" onClick={() => db.water.add({ id: newId(), date, ml: 250, createdAt: Date.now() })}>水 +250 ml</button>
-      </div>
-
-      {(waistDue || photoDue) && (
-        <div className="chips">
-          {waistDue && <button className="chip" onClick={() => setOpen({ kind: 'body' })}>這週還沒量腰圍</button>}
-          {photoDue && <button className="chip" onClick={() => setOpen({ kind: 'photos' })}>可以拍體態照了</button>}
+      <section className="scene" aria-label="今天的熱量與登山進度">
+        <Mountain p={climb} />
+        <div className="hud">
+          <p><span>{left >= 0 ? '還能吃' : '比目標多'}</span><b>{fmt(Math.abs(left))}</b><span>已吃 {fmt(sum.kcal)}／{fmt(t?.kcal ?? 0)} kcal</span></p>
+          <p><span>{climb.mountain.name}</span><b>{fmt(climb.altitude)} m</b><span>{climb.nextIsSummit ? '登頂' : '下個里程'}還有 {fmt(climb.toNext)} m</span></p>
         </div>
-      )}
+      </section>
 
       <section>
-        <h3>飲食</h3>
+        <div className="between"><h3>{isToday ? '今天的任務' : '這天的任務'}</h3><span className="sub">{done === tasks.length ? '全部完成' : `完成 ${done}／${tasks.length}`}</span></div>
+        <ul className="list">{tasks.map((x) => (
+          <li key={x.id}><button className="item task" onClick={act[x.id]}>
+            <i className={x.done ? 'tick on' : 'tick'}>{x.done && <Icon name="check" />}</i>
+            <span className="grow"><span>{x.label}{x.done && <span className="sr-only">，已完成</span>}</span><span className="sub">{x.detail}</span></span>
+            <span className={x.done ? 'sub' : 'sub dim'}>+{TASK_M} m</span>
+          </button></li>
+        ))}</ul>
+      </section>
+
+      <div className="grid2 stats">
+        <button onClick={() => setOpen({ kind: 'body' })}>
+          <span className="sub">體重</span>
+          {d.body?.weight ? <span><b>{kg(d.body.weight)}</b> kg</span> : <span className="accent">記錄體重</span>}
+          {!d.body?.weight && d.lastWeight && <span className="sub">上次 {kg(d.lastWeight.weight!)} kg</span>}
+        </button>
+        <button onClick={() => db.water.add({ id: newId(), date, ml: 250, createdAt: Date.now() })}>
+          <span className="sub">飲水</span><span><b>{fmt(water)}</b> ml</span><span className="accent">加 250 ml</span>
+        </button>
+      </div>
+
+      <section>
+        <div className="between"><h3>飲食</h3><span className="sub">脂肪 {fmt(sum.fat)}／{fmt(t?.fat ?? 0)} g・碳水 {fmt(sum.carbs)}／{fmt(t?.carbs ?? 0)} g</span></div>
         {d.foods.length === 0 && <p className="sub">還沒有紀錄。</p>}
         <ul className="list">{(Object.keys(MEALS) as Meal[]).flatMap((m) => d.foods.filter((f) => f.meal === m)).map((f) => (
           <li key={f.id}><button className="item" onClick={() => setOpen({ kind: 'meal', food: f })}>
@@ -87,20 +92,34 @@ export function Today({ date, today, setDate, backupDays, goSettings }: { date: 
           </button></li>
         ))}</ul>
       </section>
+      {d.workouts.length > 0 && (
+        <section>
+          <h3>運動</h3>
+          <ul className="list">{d.workouts.map((w) => (
+            <li key={w.id}><button className="item" onClick={() => setOpen({ kind: 'workout', workout: w })}>
+              <span className="grow"><span>{w.type}</span>{w.note && <span className="sub">{w.note}</span>}</span><span>{fmt(w.minutes)} 分鐘</span>
+            </button></li>
+          ))}</ul>
+        </section>
+      )}
       <section>
-        <h3>運動</h3>
-        <ul className="list">{d.workouts.map((w) => (
-          <li key={w.id}><button className="item" onClick={() => setOpen({ kind: 'workout', workout: w })}>
-            <span className="grow"><span>{w.type}</span>{w.note && <span className="sub">{w.note}</span>}</span><span>{fmt(w.minutes)} 分鐘</span>
-          </button></li>
-        ))}</ul>
-        <div className="grid2">
-          <button className="btn soft" onClick={() => setOpen({ kind: 'workout' })}>記錄運動</button>
-          <button className="btn soft" onClick={() => setOpen({ kind: 'photos' })}>體態照</button>
-        </div>
+        <h3>其他紀錄</h3>
+        <ul className="list">
+          <li><button className="item" onClick={() => setOpen({ kind: 'photos' })}><span className="grow">體態照</span><span className="sub">{photoDue ? '距上次已滿 2 週' : ''} ›</span></button></li>
+          <li><button className="item" onClick={() => setOpen({ kind: 'body' })}><span className="grow">腰圍與體脂</span><span className="sub">{waistDue ? '這週還沒量' : ''} ›</span></button></li>
+          {backupDays > 7 && <li><button className="item" onClick={goSettings}><span className="grow">備份</span><span className="accent">已經 {backupDays} 天沒有備份 ›</span></button></li>}
+        </ul>
       </section>
 
-      {open?.kind === 'meal' && <MealSheet date={date} food={open.food} onClose={() => setOpen(undefined)} />}
+      <div className="dock">
+        {error && <p className="error" role="alert">{error}</p>}
+        <div>
+          <button className="btn" onClick={() => setOpen({ kind: 'meal' })}>記錄飲食</button>
+          <PhotoPicker icon label="拍餐點照" onError={setError} onPick={(photo) => { setError(''); setOpen({ kind: 'meal', photo }) }} />
+        </div>
+      </div>
+
+      {open?.kind === 'meal' && <MealSheet date={date} food={open.food} photo={open.photo} onClose={() => setOpen(undefined)} />}
       {open?.kind === 'body' && <BodySheet date={date} body={d.body} onClose={() => setOpen(undefined)} />}
       {open?.kind === 'workout' && <WorkoutSheet date={date} workout={open.workout} onClose={() => setOpen(undefined)} />}
       {open?.kind === 'photos' && <BodyPhotos date={date} today={today} onClose={() => setOpen(undefined)} />}

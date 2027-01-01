@@ -4,7 +4,7 @@ import { average, forecast, movingAverage, sumMacros, targetFor, type Point } fr
 import { addDays, diffDays, label } from '../lib/dates'
 import { db, getKV } from '../lib/db'
 import { ANGLES, type Angle } from '../lib/types'
-import { Choices, fmt, PrivatePhoto } from './common'
+import { Choices, fmt, kg, PrivatePhoto } from './common'
 
 const RANGES = { '7': '7 天', '30': '30 天', all: '全部' }
 
@@ -35,9 +35,10 @@ export function Trends({ today }: { today: string }) {
       <Choices label="期間" value={range} options={RANGES} onChange={setRange} />
       <section>
         <p className="cap">最新 7 日平均體重</p>
-        <p className="hero mid">{avg.length ? fmt(avg.at(-1)!.value, 1) : '–'}<small> kg</small></p>
+        <p className="hero mid">{avg.length ? kg(avg.at(-1)!.value) : '–'}<small> kg</small></p>
         <Chart points={points.filter((p) => p.date >= from)} avg={avg.filter((p) => p.date >= from)} goal={d.goal} today={today} />
-        <p>{forecastText(f, today)}</p>
+        {avg.length > 0 && d.goal !== undefined && avg.at(-1)!.value > d.goal && <p>距離目標 {kg(d.goal)} kg 還有 {kg(avg.at(-1)!.value - d.goal)} kg</p>}
+        <p className="sub">{forecastText(f, today)}</p>
       </section>
       <section>
         <h3>近 7 天</h3>
@@ -68,7 +69,9 @@ function Chart({ points, avg, goal, today }: { points: Point[]; avg: Point[]; go
   const [pick, setPick] = useState<string>()
   if (!points.length) return <p className="sub">這段期間沒有體重紀錄。</p>
   const W = 340, H = 180, L = 34, R = 10, T = 10, B = 22
-  const values = [...points.map((p) => p.value), ...(goal === undefined ? [] : [goal])]
+  const data = points.map((p) => p.value)
+  const near = goal !== undefined && goal > Math.min(...data) - 2 && goal < Math.max(...data) + 2
+  const values = near ? [...data, goal] : data
   const lo = Math.floor(Math.min(...values) - 0.5), hi = Math.ceil(Math.max(...values) + 0.5)
   const first = points[0].date
   const span = Math.max(1, diffDays(first, points.at(-1)!.date))
@@ -85,15 +88,15 @@ function Chart({ points, avg, goal, today }: { points: Point[]; avg: Point[]; go
         setPick(points.reduce((a, b) => (Math.abs(x(b.date) - px) < Math.abs(x(a.date) - px) ? b : a)).date)
       }}>
         {ticks.map((v) => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="grid" /><text x={L - 5} y={y(v) + 4} textAnchor="end">{fmt(v, 1)}</text></g>)}
-        {goal !== undefined && <line x1={L} x2={W - R} y1={y(goal)} y2={y(goal)} className="goal" />}
+        {near && <line x1={L} x2={W - R} y1={y(goal)} y2={y(goal)} className="goal" />}
         {points.map((p) => <circle key={p.date} cx={x(p.date)} cy={y(p.value)} r={p === sel ? 4.5 : 2.5} className={p === sel ? 'dot sel' : 'dot'} />)}
         <polyline points={avg.map((p) => `${x(p.date)},${y(p.value)}`).join(' ')} className="avg" />
         <text x={x(first)} y={H - 5} textAnchor={points.length === 1 ? 'middle' : 'start'}>{short(first)}</text>
         {points.length > 1 && <text x={W - R} y={H - 5} textAnchor="end">{short(points.at(-1)!.date)}</text>}
       </svg>
       <figcaption>
-        <span>{label(sel.date, today)}：{fmt(sel.value, 1)} kg，7 日平均 {fmt(avg.find((a) => a.date === sel.date)!.value, 1)} kg</span>
-        <span className="legend"><i className="k-avg" />7 日平均<i className="k-dot" />每日體重{goal !== undefined && <><i className="k-goal" />目標 {fmt(goal, 1)} kg</>}</span>
+        <span>{label(sel.date, today)}：{kg(sel.value)} kg，7 日平均 {kg(avg.find((a) => a.date === sel.date)!.value)} kg</span>
+        <span className="legend"><i className="k-avg" />7 日平均<i className="k-dot" />每日體重{near && <><i className="k-goal" />目標 {kg(goal)} kg</>}</span>
       </figcaption>
     </figure>
   )
@@ -116,7 +119,7 @@ function Compare({ today, weights }: { today: string; weights: Map<string, numbe
           <div key={name} className="stack">
             <select aria-label={name} value={p.date} onChange={(e) => set(e.target.value)}>{photos.map((x) => <option key={x.id} value={x.date}>{label(x.date, today)}</option>)}</select>
             <PrivatePhoto key={p.id} data={p.data} alt={`${label(p.date, today)}${ANGLES[angle]}照`} />
-            <p className="sub">{weights.has(p.date) ? `${fmt(weights.get(p.date)!, 1)} kg` : '當天沒有體重紀錄'}</p>
+            <p className="sub">{weights.has(p.date) ? `${kg(weights.get(p.date)!)} kg` : '當天沒有體重紀錄'}</p>
           </div>
         ))}</div>
       )}

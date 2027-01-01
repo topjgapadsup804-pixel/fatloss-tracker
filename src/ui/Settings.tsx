@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ParsedBackup } from '../lib/backup'
 import { targetFor } from '../lib/calc'
 import { clearAll, db, getKV, setKV, type AiModel } from '../lib/db'
-import { Choices, errorText, fmt, Sheet } from './common'
+import { Choices, errorText, fmt, kg, Sheet } from './common'
 import { GoalSetup, TargetForm } from './goals'
 
 type Open = 'profile' | 'targets' | 'favorites' | 'ai'
@@ -36,7 +36,7 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
     <main>
       <h1>設定</h1>
       <ul className="list">
-        <li><button className="item" onClick={() => setOpen('profile')}><span className="grow">個人資料與目標體重</span><span>{d.profile && `${fmt(d.profile.targetWeight, 1)} kg`} ›</span></button></li>
+        <li><button className="item" onClick={() => setOpen('profile')}><span className="grow">個人資料與目標體重</span><span>{d.profile && `${kg(d.profile.targetWeight)} kg`} ›</span></button></li>
         <li><button className="item" onClick={() => setOpen('targets')}><span className="grow">每日熱量與營養素</span><span>{fmt(d.target?.kcal ?? 0)} kcal ›</span></button></li>
         <li><button className="item" onClick={() => setOpen('favorites')}><span className="grow">常吃清單</span><span>{d.favorites.length} 項 ›</span></button></li>
         <li><button className="item" onClick={() => setOpen('ai')}><span className="grow">AI 評估</span><span>{d.hasKey ? '已設定金鑰' : '尚未設定'} ›</span></button></li>

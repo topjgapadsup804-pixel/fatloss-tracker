@@ -15,7 +15,7 @@ function defaultMeal(): Meal {
   return h < 4 ? 'snack' : h < 10 ? 'breakfast' : h < 15 ? 'lunch' : h < 17 ? 'snack' : h < 22 ? 'dinner' : 'snack'
 }
 
-export function MealSheet({ date, food, onClose }: { date: string; food?: Food; onClose: () => void }) {
+export function MealSheet({ date, food, photo: initialPhoto, onClose }: { date: string; food?: Food; photo?: ArrayBuffer; onClose: () => void }) {
   const [meal, setMeal] = useState<Meal>(food?.meal ?? defaultMeal())
   const [name, setName] = useState(food?.pending ? '' : (food?.name ?? ''))
   const [kcal, setKcal] = useState(food && !food.pending ? String(round(food.kcal)) : '')
@@ -25,7 +25,7 @@ export function MealSheet({ date, food, onClose }: { date: string; food?: Food; 
   const [rows, setRows] = useState<Row[] | undefined>(food?.items && toRows(food.items))
   const [uncertainty, setUncertainty] = useState('')
   const [note, setNote] = useState('')
-  const [newPhoto, setNewPhoto] = useState<ArrayBuffer>()
+  const [newPhoto, setNewPhoto] = useState<ArrayBuffer | undefined>(initialPhoto)
   const [photoId, setPhotoId] = useState(food?.photoId)
   const [favorite, setFavorite] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -96,7 +96,7 @@ export function MealSheet({ date, food, onClose }: { date: string; food?: Food; 
   }
 
   return (
-    <Sheet title={food ? '修改飲食' : '新增飲食'} onClose={onClose} footer={
+    <Sheet title={food ? '修改飲食' : '記錄飲食'} onClose={onClose} footer={
       <>
         {error && <p className="error" role="alert">{error}</p>}
         {photo && !rows && (!food || food.pending) && <button className="btn soft" disabled={saving || busy} onClick={() => save(true)}>先存照片，稍後評估</button>}
