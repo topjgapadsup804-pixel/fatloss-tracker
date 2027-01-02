@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bmr, calibrate, forecast, movingAverage, parseNum, plan, scaleItem, steadyWeight, targetFor } from '../src/lib/calc'
+import { bmr, calibrate, forecast, movingAverage, parseNum, plan, recommendDate, scaleItem, steadyWeight, targetFor } from '../src/lib/calc'
 import { addDays, diffDays, label, toKey } from '../src/lib/dates'
 import type { Food, Profile, Target } from '../src/lib/types'
 
@@ -39,6 +39,17 @@ describe('熱量計畫', () => {
     const q = plan({ ...profile, targetDate: p.saferDate! }, 78, '2027-01-01')
     expect(q.saferDate).toBeNull()
   })
+  it('推薦日期：每週 0.5%，照著走不會警告', () => {
+    // 78 kg 每週 0.39 kg，減 6 kg 約 107.7 天
+    expect(recommendDate(profile, 78, '2027-01-01')).toMatchObject({ date: addDays('2027-01-01', 108), weeklyKg: expect.closeTo(0.39) })
+    // 久坐、體重重時也不超過基礎代謝的界線
+    for (const [w, goal] of [[78, 72], [150, 80], [45, 42]] as const) {
+      const p = { ...profile, sex: 'female' as const, activity: 'sedentary' as const, targetWeight: goal }
+      const r = plan({ ...p, targetDate: recommendDate(p, w, '2027-01-01')!.date }, w, '2027-01-01')
+      expect(r.saferDate).toBeNull()
+    }
+  })
+  it('目標不低於目前體重時不推薦', () => expect([78, 80].map((targetWeight) => recommendDate({ ...profile, targetWeight }, 78, '2027-01-01'))).toEqual([null, null]))
   it('目標過輕時提醒', () => expect(plan({ ...profile, targetWeight: 50 }, 78, '2027-01-01').lowBmi).toBe(true))
   it('改目標不影響過去', () => {
     const t = (effectiveDate: string, kcal: number) => ({ effectiveDate, kcal }) as Target

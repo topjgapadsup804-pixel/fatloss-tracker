@@ -73,6 +73,17 @@ export function plan(p: Profile, weight: number, today: string): Plan {
   }
 }
 
+/** 建議每週減體重的 0.5%，比安全上限的 1% 溫和，較容易維持 */
+export const PACE = 0.005
+/** 依目標體重推薦日期；不需要減重時為 null */
+export function recommendDate(p: Omit<Profile, 'targetDate'>, weight: number, today: string): { date: string; weeklyKg: number } | null {
+  const lose = weight - p.targetWeight
+  const base = bmr(p.sex, weight, p.heightCm, Number(today.slice(0, 4)) - p.birthYear)
+  const daily = Math.min((weight * PACE * KCAL_PER_KG) / 7, maxDeficit(base * ACTIVITY[p.activity].factor, base, weight))
+  if (lose <= 0 || daily <= 0) return null
+  return { date: addDays(today, Math.ceil((lose * KCAL_PER_KG) / daily)), weeklyKg: (daily * 7) / KCAL_PER_KG }
+}
+
 /** 該日適用的目標：生效日不晚於當天的最新一筆；更早的日期沿用第一筆。 */
 export function targetFor(targets: Target[], date: string): Target | undefined {
   const sorted = [...targets].sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate))

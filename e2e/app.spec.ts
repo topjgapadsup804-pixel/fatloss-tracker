@@ -224,6 +224,32 @@ test('體態照預設模糊，可在趨勢頁比較', async ({ page }) => {
   await expect(page.getByText('60.0 kg', { exact: true }).first()).toBeVisible()
 })
 
+test('填完目標體重自動推薦日期，自己選的不覆蓋', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '仍要在瀏覽器使用' }).click()
+  const date = page.getByLabel('目標日期')
+  for (const [l, x] of [['出生年', '1997'], ['身高', '160'], ['目前體重', '60'], ['目標體重', '55']]) await page.getByLabel(l).fill(x)
+  await expect(date).toHaveValue(day(-117)) // 5 kg ÷ 每週 0.3 kg
+  await expect(page.getByText('已填入推薦日期，每週約減 0.3')).toBeVisible()
+  await page.getByLabel('目標體重').fill('57')
+  await expect(date).toHaveValue(day(-70))
+  await page.screenshot({ path: 'test-results/shots/recommend.png', fullPage: true })
+  await date.fill('2099-06-01')
+  await page.getByLabel('目標體重').fill('55')
+  await expect(date).toHaveValue('2099-06-01')
+  await page.getByRole('button', { name: '改用推薦日期' }).click()
+  await expect(date).toHaveValue(day(-117))
+  await page.getByRole('button', { name: '計算每日目標' }).click()
+  await page.getByRole('button', { name: '使用這個目標' }).click()
+  // 已有計畫：沒改目標體重就保留原日期
+  await page.getByRole('button', { name: '設定', exact: true }).click()
+  await page.getByRole('button', { name: /個人資料與目標體重/ }).click()
+  await page.getByLabel('目前體重').fill('59')
+  await expect(date).toHaveValue(day(-117))
+  await page.getByLabel('目標體重').fill('56')
+  await expect(date).not.toHaveValue(day(-117))
+})
+
 test('重算用 7 日平均體重；校正 TDEE 後過去點數不變', async ({ page }) => {
   await setup(page)
   const past = Array.from({ length: 28 }, (_, i) => i + 1)

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ACTIVITY, energy, parseNum, plan, type Plan } from '../lib/calc'
+import { ACTIVITY, energy, parseNum, plan, recommendDate, type Plan } from '../lib/calc'
 import { addDays, label } from '../lib/dates'
 import type { Activity, Macros, Profile, Target } from '../lib/types'
 import { Field, fmt } from './common'
@@ -15,7 +15,7 @@ export function ProfileForm(props: { initial?: Profile; weight?: number; today: 
   const [height, setHeight] = useState(str(i?.heightCm))
   const [weight, setWeight] = useState(str(props.weight))
   const [goal, setGoal] = useState(str(i?.targetWeight))
-  const [date, setDate] = useState(i?.targetDate ?? addDays(props.today, 84))
+  const [picked, setPicked] = useState<string>()
   const [activity, setActivity] = useState<Activity>(i?.activity ?? 'light')
   const [tried, setTried] = useState(false)
 
@@ -24,6 +24,11 @@ export function ProfileForm(props: { initial?: Profile; weight?: number; today: 
     year: parseNum(year, thisYear - 110, thisYear - 10), height: parseNum(height, 100, 230),
     weight: parseNum(weight, 25, 350), goal: parseNum(goal, 25, 350),
   }
+  const rec = bad(v.year) || bad(v.height) || bad(v.weight) || bad(v.goal) ? null
+    : recommendDate({ sex, birthYear: v.year!, heightCm: v.height!, activity, targetWeight: v.goal! }, v.weight!, props.today)
+  // 自己選過日期就不覆蓋；已有計畫時，改了目標體重才換成推薦日期
+  const keep = i && v.goal === i.targetWeight ? i.targetDate : undefined
+  const date = picked ?? keep ?? rec?.date ?? i?.targetDate ?? addDays(props.today, 84)
   const dateBad = !date || date <= props.today
   const invalid = bad(v.year) || bad(v.height) || bad(v.weight) || bad(v.goal) || dateBad
 
@@ -46,7 +51,9 @@ export function ProfileForm(props: { initial?: Profile; weight?: number; today: 
         <Field label="目標體重" unit="kg" value={goal} onChange={setGoal} invalid={tried && bad(v.goal)} />
       </div>
       {props.weight !== undefined && <p className="sub">目前體重已帶入 7 日平均，避免單日浮動影響計算。</p>}
-      <Field label="目標日期" type="date" min={addDays(props.today, 1)} value={date} onChange={setDate} invalid={tried && dateBad} />
+      <Field label="目標日期" type="date" min={addDays(props.today, 1)} value={date} onChange={setPicked} invalid={tried && dateBad} />
+      {rec && <p className="sub">{date === rec.date ? '已填入推薦日期' : `推薦 ${label(rec.date, props.today)}`}，每週約減 {fmt(rec.weeklyKg, 2)} kg。</p>}
+      {rec && date !== rec.date && <button type="button" className="text-btn" onClick={() => setPicked(rec.date)}>改用推薦日期</button>}
       <label className="field"><span>平常活動量</span>
         <select value={activity} onChange={(e) => setActivity(e.target.value as Activity)}>
           {(Object.keys(ACTIVITY) as Activity[]).map((k) => <option key={k} value={k}>{ACTIVITY[k].label}</option>)}
