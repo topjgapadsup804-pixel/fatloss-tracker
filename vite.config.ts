@@ -36,14 +36,14 @@ export default defineConfig({
       manifest: {
         name: '減脂追蹤',
         short_name: '減脂追蹤',
-        description: '個人減脂紀錄，資料保存在手機',
+        description: '減脂手帳，資料保存在手機',
         lang: 'zh-Hant',
         start_url: './',
         scope: './',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#f7f8f7',
-        theme_color: '#f7f8f7',
+        background_color: '#f8f6fc',
+        theme_color: '#f8f6fc',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

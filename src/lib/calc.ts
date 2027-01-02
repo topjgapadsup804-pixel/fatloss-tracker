@@ -1,5 +1,5 @@
 import { addDays, diffDays } from './dates'
-import type { Activity, AiItem, Macros, Profile, Target } from './types'
+import type { Activity, AiItem, Energy, Macros, Profile, Target } from './types'
 
 export const KCAL_PER_KG = 7700
 export const ACTIVITY: Record<Activity, { label: string; factor: number }> = {
@@ -19,10 +19,21 @@ export function bmr(sex: Profile['sex'], kg: number, cm: number, age: number): n
   return 10 * kg + 6.25 * cm - 5 * age + (sex === 'male' ? 5 : -161)
 }
 
+/** 每日可計入赤字的上限：不低於基礎代謝，且每週不超過體重 1% */
+export const maxDeficit = (tdee: number, base: number, weight: number) =>
+  Math.max(0, Math.min(tdee - base, (weight * 0.01 * KCAL_PER_KG) / 7))
+
+/** tdee 可由使用者自行輸入，省略時用公式估算 */
+export function energy(p: Profile, weight: number, today: string, tdee?: number): Energy {
+  const base = round(bmr(p.sex, weight, p.heightCm, Number(today.slice(0, 4)) - p.birthYear))
+  const total = tdee ?? round(base * ACTIVITY[p.activity].factor)
+  return { tdee: total, bmr: base, cap: round(maxDeficit(total, base, weight)), weight }
+}
+
 export interface Plan {
   bmr: number
   tdee: number
-  target: Omit<Target, 'effectiveDate'>
+  target: Macros & { water: number }
   weeklyKg: number
   tooFast: boolean
   belowBmr: boolean
@@ -43,9 +54,8 @@ export function plan(p: Profile, weight: number, today: string): Plan {
 
   const tooFast = weeklyKg > weight * 0.01
   const belowBmr = wanted < base
-  // 安全赤字上限：不低於 BMR，且每週不超過體重 1%
-  const maxDeficit = Math.min(tdee - base, (weight * 0.01 * KCAL_PER_KG) / 7)
-  const kcal = Math.ceil(Math.max(wanted, tdee - maxDeficit) / 10) * 10
+  const limit = maxDeficit(tdee, base, weight)
+  const kcal = Math.ceil(Math.max(wanted, tdee - limit) / 10) * 10
   const protein = round(Math.min(weight, p.targetWeight) * 1.8)
   const fat = round((kcal * 0.25) / 9)
   const carbs = Math.max(0, round((kcal - protein * 4 - fat * 9) / 4))
@@ -59,7 +69,7 @@ export function plan(p: Profile, weight: number, today: string): Plan {
     lowBmi: p.targetWeight / (p.heightCm / 100) ** 2 < 18.5,
     minor: age < 18,
     saferDate:
-      tooFast || belowBmr ? addDays(today, Math.ceil((lose * KCAL_PER_KG) / maxDeficit)) : null,
+      tooFast || belowBmr ? addDays(today, Math.ceil((lose * KCAL_PER_KG) / limit)) : null,
   }
 }
 

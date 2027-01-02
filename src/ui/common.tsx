@@ -1,14 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { short } from '../lib/dates'
+import { db } from '../lib/db'
 import { shrinkPhoto } from '../lib/photos'
 
 export const fmt = (n: number, digits = 0) =>
   n.toLocaleString('zh-TW', { maximumFractionDigits: digits, minimumFractionDigits: 0 })
 
 const ICONS = {
-  today: <path d="M3 10h18M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />,
-  stamps: <><circle cx="12" cy="8" r="6" /><path d="M8.2 13 7 22l5-3 5 3-1.2-9" /></>,
-  trends: <path d="M3 3v18h18M7 9l4 4 3-3 5 6" />,
-  settings: <><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></>,
   camera: <><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z" /><circle cx="12" cy="13" r="3" /></>,
   check: <path d="M5 12l5 5 9-10" />,
 }
@@ -20,10 +19,12 @@ export function Sheet(props: { title: string; onClose: () => void; children: Rea
   useEffect(() => {
     const d = ref.current!
     if (!d.open) d.showModal()
+    // 焦點放在視窗本身，不要一打開就框住「關閉」
+    d.focus()
     return () => d.close()
   }, [])
   return (
-    <dialog ref={ref} className="sheet" aria-labelledby={title} onCancel={(e) => { if (e.target === ref.current) { e.preventDefault(); props.onClose() } }}>
+    <dialog ref={ref} tabIndex={-1} className="sheet" aria-labelledby={title} onCancel={(e) => { if (e.target === ref.current) { e.preventDefault(); props.onClose() } }}>
       <header className="sheet-head">
         <button className="text-btn" onClick={props.onClose}>關閉</button>
         <h2 id={title}>{props.title}</h2>
@@ -61,6 +62,30 @@ export function Choices<T extends string>(props: { label: string; value: T; opti
   )
 }
 
+/** 寫在格線上的一列。fill 是 0–1 的進度，直接畫在格線上。 */
+export function Row(p: { label: ReactNode; value?: ReactNode; onClick?: () => void; fill?: number; check?: boolean; radio?: boolean; photoId?: string }) {
+  const inner = (
+    <>
+      {p.check !== undefined && <i className={`box${p.radio ? ' round' : ''}${p.check ? ' on' : ''}`}>{p.check && !p.radio && <Icon name="check" />}</i>}
+      <span className="grow">{p.label}{p.check && !p.radio && <span className="sr-only">，已完成</span>}</span>
+      {p.photoId && <Thumb id={p.photoId} className="thumb" />}
+      {p.value !== undefined && <span className="value">{p.value}</span>}
+      {p.fill !== undefined && <i className="fill" style={{ transform: `scaleX(${Math.min(1, Math.max(0, p.fill))})` }} />}
+    </>
+  )
+  return p.onClick
+    ? <button className="row" aria-pressed={p.radio ? p.check : undefined} onClick={p.onClick}>{inner}</button>
+    : <div className="row">{inner}</div>
+}
+
+/** 得點的日期章，今日頁與存摺共用 */
+export const Stamp = ({ date, points }: { date: string; points: number }) => <em className="stamp">{short(date)} +{points}</em>
+
+export function Thumb({ id, className, alt = '' }: { id: string; className?: string; alt?: string }) {
+  const p = useLiveQuery(() => db.photos.get(id), [id])
+  return p ? <PhotoImg data={p.data} alt={alt} className={className} /> : null
+}
+
 /** 體重固定顯示一位小數 */
 export const kg = (n: number) => n.toFixed(1)
 
@@ -87,10 +112,10 @@ export function PrivatePhoto({ data, alt }: { data: ArrayBuffer; alt: string }) 
 }
 
 /** 不設 capture，iOS 會同時提供「拍照」與「照片圖庫」。 */
-export function PhotoPicker(props: { label: string; icon?: boolean; onPick: (data: ArrayBuffer) => void | Promise<void>; onError: (m: string) => void }) {
+export function PhotoPicker(props: { label: string; icon?: boolean; big?: boolean; onPick: (data: ArrayBuffer) => void | Promise<void>; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false)
   return (
-    <label className={`btn soft${props.icon ? ' square' : ''}${busy ? ' busy' : ''}`}>
+    <label className={`btn soft${props.icon ? ' square' : ''}${props.big ? ' big' : ''}${busy ? ' busy' : ''}`}>
       {props.icon ? <Icon name="camera" /> : busy ? '處理中…' : props.label}
       <input
         type="file" aria-label={props.icon ? props.label : undefined} accept="image/*" className="sr-only" disabled={busy}

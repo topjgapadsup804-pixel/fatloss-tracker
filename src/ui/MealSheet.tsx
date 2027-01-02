@@ -137,13 +137,13 @@ export function MealSheet({ date, food, photo: initialPhoto, onClose }: { date: 
 
       {rows ? (
         <section className="stack">
-          <div className="between"><h3>AI 估算</h3><strong>{fmt(total.kcal)} kcal</strong></div>
+          <p className="hero">AI 估算 <mark>{fmt(total.kcal)}</mark> kcal</p>
           <p className="sub">可能範圍 {fmt(items!.reduce((a, i) => a + i.kcalLow, 0))}–{fmt(items!.reduce((a, i) => a + i.kcalHigh, 0))} kcal。有營養標示時請以標示為準。</p>
           {uncertainty && <p className="sub">{uncertainty}</p>}
           <Field text label="名稱" value={name} onChange={setName} />
           <ul className="list">{rows.map((r, i) => (
             <li key={r.key} className="ai-item">
-              <div><b>{r.base.name}</b><span className="sub">{r.base.portion}・{fmt(items![i].kcal)} kcal・蛋白質 {fmt(items![i].protein, 1)} g</span></div>
+              <div><b>{r.base.name}</b><span className="sub">{r.base.portion}・{fmt(items![i].kcal)} kcal</span></div>
               <input aria-label={`${r.base.name}的份量（克）`} inputMode="decimal" value={r.grams} disabled={r.base.grams <= 0} onChange={(e) => setRows(rows.map((x) => (x.key === r.key ? { ...x, grams: e.target.value } : x)))} />
               <span>g</span>
               <button className="text-btn danger" aria-label={`移除${r.base.name}`} onClick={() => setRows(rows.filter((x) => x.key !== r.key))}>移除</button>

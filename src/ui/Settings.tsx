@@ -1,12 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import type { ParsedBackup } from '../lib/backup'
-import { targetFor } from '../lib/calc'
-import { clearAll, db, getKV, setKV, type AiModel } from '../lib/db'
-import { Choices, errorText, fmt, kg, Sheet } from './common'
+import { energy, parseNum, targetFor } from '../lib/calc'
+import { clearAll, db, DEFAULT_RATE, getKV, setKV, type AiModel } from '../lib/db'
+import type { Theme } from '../lib/types'
+import { Choices, errorText, Field, fmt, kg, Row, Sheet } from './common'
 import { GoalSetup, TargetForm } from './goals'
+import { applyTheme, DEFAULT_THEME, THEMES } from './theme'
+import { StepsGuide } from './Today'
 
-type Open = 'profile' | 'targets' | 'favorites' | 'ai'
+type Open = 'profile' | 'targets' | 'favorites' | 'ai' | 'rate' | 'theme' | 'steps'
 type Ready = { files: File[]; what: string; backup: boolean }
 
 export function Settings({ today, onCleared }: { today: string; onCleared: () => void }) {
@@ -22,7 +25,7 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
     profile: await getKV('profile'), last: await getKV('lastBackup'), hasKey: !!(await getKV('apiKey')),
     target: targetFor(await db.targets.toArray(), today), favorites: await db.favorites.toArray(),
     weight: (await db.body.orderBy('date').filter((b) => b.weight !== undefined).last())?.weight,
-    photos: await db.photos.count(),
+    photos: await db.photos.count(), rate: (await getKV('rate')) ?? DEFAULT_RATE, theme: (await getKV('theme')) ?? DEFAULT_THEME,
   }), [today])
   if (!d) return null
 
@@ -34,18 +37,21 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
 
   return (
     <main>
-      <h1>設定</h1>
-      <ul className="list">
-        <li><button className="item" onClick={() => setOpen('profile')}><span className="grow">個人資料與目標體重</span><span>{d.profile && `${kg(d.profile.targetWeight)} kg`} ›</span></button></li>
-        <li><button className="item" onClick={() => setOpen('targets')}><span className="grow">每日熱量與營養素</span><span>{fmt(d.target?.kcal ?? 0)} kcal ›</span></button></li>
-        <li><button className="item" onClick={() => setOpen('favorites')}><span className="grow">常吃清單</span><span>{d.favorites.length} 項 ›</span></button></li>
-        <li><button className="item" onClick={() => setOpen('ai')}><span className="grow">AI 評估</span><span>{d.hasKey ? '已設定金鑰' : '尚未設定'} ›</span></button></li>
-      </ul>
+      <header className="title"><h1>設定</h1></header>
+      <section>
+        <Row label="個人資料與目標體重" value={d.profile && `${kg(d.profile.targetWeight)} kg`} onClick={() => setOpen('profile')} />
+        <Row label="每日目標與 TDEE" value={`${fmt(d.target?.kcal ?? 0)}／${fmt(d.target?.tdee ?? 0)} kcal`} onClick={() => setOpen('targets')} />
+        <Row label="1 點等於" value={`NT$${fmt(d.rate)}`} onClick={() => setOpen('rate')} />
+        <Row label="顏色" value={<><i className="dot" />{themeName(d.theme)}</>} onClick={() => setOpen('theme')} />
+        <Row label="AI 評估" value={d.hasKey ? '已設定金鑰' : '尚未設定'} onClick={() => setOpen('ai')} />
+        <Row label="步數捷徑教學" value="查看" onClick={() => setOpen('steps')} />
+        <Row label="常吃清單" value={`${d.favorites.length} 項`} onClick={() => setOpen('favorites')} />
+      </section>
 
       <section className="stack">
-        <h3>備份</h3>
+        <h2>備份</h2>
         <p className="sub">紀錄只存在這支手機。從主畫面刪除 app 會一併刪除紀錄，請定期備份到「檔案」或 iCloud 雲碟。</p>
-        <dl className="list">
+        <dl className="lines">
           <div><dt>上次備份</dt><dd>{d.last ? new Date(d.last).toLocaleDateString('zh-TW') : '尚未備份'}</dd></div>
           <div><dt>持久保存</dt><dd>{persisted === undefined ? '無法確認' : persisted ? '已啟用' : '未啟用，請定期備份'}</dd></div>
         </dl>
@@ -88,15 +94,17 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
           <button className="btn" disabled={!!busy} onClick={() => run('restore', async () => {
             const { restoreBackup } = await import('../lib/backup')
             await restoreBackup(restore)
+            applyTheme((await getKV('theme')) ?? DEFAULT_THEME)
             setRestore(undefined)
             setMessage('還原完成。')
           })}>覆蓋並還原</button>
         }>
-          <dl className="list">
+          <dl className="lines">
             <div><dt>日期範圍</dt><dd>{restore.from ? `${restore.from} 至 ${restore.to}` : '沒有紀錄'}</dd></div>
             <div><dt>飲食</dt><dd>{restore.data.foods.length} 筆</dd></div>
             <div><dt>身體數據</dt><dd>{restore.data.body.length} 天</dd></div>
-            <div><dt>飲水與運動</dt><dd>{restore.data.water.length + restore.data.workouts.length} 筆</dd></div>
+            <div><dt>健身打卡</dt><dd>{restore.data.gyms.length} 次</dd></div>
+            <div><dt>獎品與兌換</dt><dd>{restore.data.rewards.length + restore.data.redemptions.length} 筆</dd></div>
             <div><dt>照片</dt><dd>{restore.photos ? `${restore.photos.length} 張` : '不含照片'}</dd></div>
           </dl>
           <p className="notice">手機上現有的紀錄會被這份備份取代。{restore.photos ? '現有照片也會被取代。' : '現有照片會保留。'}</p>
@@ -115,20 +123,53 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
           }} />
         </Sheet>
       )}
-      {open === 'targets' && d.target && (
+      {open === 'targets' && d.target && d.profile && (
         <Sheet title="每日目標" onClose={close}>
-          <p className="sub">從今天起生效，過去的達標紀錄不變。</p>
-          <TargetForm initial={d.target} submit="儲存" onSubmit={async (t) => { await db.targets.put({ ...t, effectiveDate: today }); close() }} />
+          <p className="sub">從今天起生效，過去的點數不變。</p>
+          <TargetForm initial={d.target} submit="儲存" onSubmit={async (t) => { await db.targets.put({ ...t, ...energy(d.profile!, d.weight ?? d.target!.weight, today, t.tdee), effectiveDate: today }); close() }} />
         </Sheet>
       )}
       {open === 'favorites' && (
         <Sheet title="常吃清單" onClose={close}>
           {!d.favorites.length && <p className="sub">新增飲食時勾選「加入常吃清單」，就會出現在這裡。</p>}
-          <ul className="list">{d.favorites.map((f) => <li key={f.id} className="between"><span>{f.name}・{fmt(f.kcal)} kcal</span><button className="text-btn danger" onClick={() => db.favorites.delete(f.id)}>移除</button></li>)}</ul>
+          <ul className="plain">{d.favorites.map((f) => <li key={f.id} className="between"><span>{f.name}・{fmt(f.kcal)} kcal</span><button className="text-btn danger" onClick={() => db.favorites.delete(f.id)}>移除</button></li>)}</ul>
         </Sheet>
       )}
       {open === 'ai' && <AiSheet onClose={close} />}
+      {open === 'steps' && <Sheet title="步數捷徑教學" onClose={close}><StepsGuide /><p className="sub">iOS 版本不同，動作名稱可能略有差異。步數由 iPhone 記錄，手機沒帶在身上時不會計入。</p></Sheet>}
+      {open === 'rate' && <RateSheet rate={d.rate} onClose={close} />}
+      {open === 'theme' && <ThemeSheet theme={d.theme} onClose={close} />}
     </main>
+  )
+}
+
+const themeName = (t: Theme) => Object.entries(THEMES).find(([, x]) => x.h === t.h && x.c === t.c && x.l === t.l)?.[0] ?? '自己調的顏色'
+
+function RateSheet({ rate, onClose }: { rate: number; onClose: () => void }) {
+  const [raw, setRaw] = useState(String(rate))
+  const n = parseNum(raw, 1, 10000)
+  return (
+    <Sheet title="1 點等於" onClose={onClose} footer={<button className="btn" disabled={!n} onClick={async () => { await setKV('rate', n!); onClose() }}>儲存</button>}>
+      <Field label="金額" unit="NT$" value={raw} onChange={setRaw} invalid={Number.isNaN(n)} />
+      <p className="sub">只影響之後新增或修改價格的獎品，現有獎品的點數不變。</p>
+    </Sheet>
+  )
+}
+
+function ThemeSheet({ theme, onClose }: { theme: Theme; onClose: () => void }) {
+  const [t, setT] = useState(theme)
+  const set = (next: Theme) => { setT(next); applyTheme(next); setKV('theme', next) }
+  return (
+    <Sheet title="顏色" onClose={onClose}>
+      <div className="swatches" role="group" aria-label="莫蘭迪配色">{Object.entries(THEMES).map(([name, x]) => (
+        <button key={name} aria-pressed={name === themeName(t)} style={{ '--h': x.h, '--c': x.c, '--l': x.l } as CSSProperties} onClick={() => set(x)}><i><b /><b /><b /></i>{name}</button>
+      ))}</div>
+      <section className="stack">
+        <h2>自己調</h2>
+        <label className="field"><span>色調</span><input type="range" className="hue" min="0" max="359" value={t.h} onChange={(e) => set({ h: Number(e.target.value), c: Math.max(t.c, 0.02), l: 0.49 })} /></label>
+        <label className="field"><span>濃淡</span><input type="range" className="chroma" min="0" max="90" value={Math.round(t.c * 1000)} onChange={(e) => set({ h: t.h, c: Number(e.target.value) / 1000, l: 0.49 })} /></label>
+      </section>
+    </Sheet>
   )
 }
 

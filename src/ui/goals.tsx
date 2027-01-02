@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { ACTIVITY, parseNum, plan, type Plan } from '../lib/calc'
+import { ACTIVITY, energy, parseNum, plan, type Plan } from '../lib/calc'
 import { addDays, label } from '../lib/dates'
-import type { Activity, Profile, Target } from '../lib/types'
+import type { Activity, Macros, Profile, Target } from '../lib/types'
 import { Field, fmt } from './common'
 
+export type TargetInput = Macros & { water: number; tdee: number }
 const str = (n?: number) => (n === undefined ? '' : String(n))
 const bad = (n: number | null) => n === null || Number.isNaN(n)
 
@@ -74,19 +75,20 @@ export function PlanNotes({ p, today }: { p: Plan; today: string }) {
 }
 
 const FIELDS = [
-  ['kcal', '每日熱量', 'kcal', 500, 8000], ['protein', '蛋白質', 'g', 0, 500], ['fat', '脂肪', 'g', 0, 500],
+  ['kcal', '每日熱量', 'kcal', 500, 8000], ['tdee', '每日總消耗 TDEE', 'kcal', 800, 8000], ['protein', '蛋白質', 'g', 0, 500], ['fat', '脂肪', 'g', 0, 500],
   ['carbs', '碳水', 'g', 0, 1200], ['water', '飲水', 'ml', 0, 10000],
 ] as const
 
-export function TargetForm(props: { initial: Omit<Target, 'effectiveDate'>; submit: string; onSubmit: (t: Omit<Target, 'effectiveDate'>) => void }) {
+export function TargetForm(props: { initial: TargetInput; submit: string; onSubmit: (t: TargetInput) => void }) {
   const [v, setV] = useState(() => Object.fromEntries(FIELDS.map(([k]) => [k, String(props.initial[k])])) as Record<(typeof FIELDS)[number][0], string>)
   const parsed = FIELDS.map(([k, , , min, max]) => [k, parseNum(v[k], min, max)] as const)
   const invalid = parsed.some(([, n]) => bad(n))
   return (
-    <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!invalid) props.onSubmit(Object.fromEntries(parsed) as unknown as Omit<Target, 'effectiveDate'>) }}>
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!invalid) props.onSubmit(Object.fromEntries(parsed) as unknown as TargetInput) }}>
       <div className="grid2">
         {FIELDS.map(([k, name, unit], i) => <Field key={k} label={name} unit={unit} value={v[k]} onChange={(x) => setV({ ...v, [k]: x })} invalid={bad(parsed[i][1])} />)}
       </div>
+      <p className="sub">「還能吃」看每日熱量；得點和扣點看 TDEE。</p>
       <button className="btn" type="submit" disabled={invalid}>{props.submit}</button>
     </form>
   )
@@ -100,7 +102,7 @@ export function GoalSetup(props: { initial?: Profile; weight?: number; today: st
   return (
     <div className="stack">
       <PlanNotes p={p} today={props.today} />
-      <TargetForm initial={p.target} submit="使用這個目標" onSubmit={(t) => props.onDone(draft.profile, draft.weight, t)} />
+      <TargetForm initial={{ ...p.target, tdee: p.tdee }} submit="使用這個目標" onSubmit={(t) => props.onDone(draft.profile, draft.weight, { ...t, ...energy(draft.profile, draft.weight, props.today, t.tdee) })} />
       <button className="btn soft" onClick={() => setDraft(undefined)}>修改個人資料</button>
     </div>
   )

@@ -1,41 +1,51 @@
 import { strFromU8, strToU8, unzip, zip, type AsyncZippable } from 'fflate'
 import * as z from 'zod/v4'
-import { db, setKV } from './db'
+import { db } from './db'
 import { addDays, todayKey } from './dates'
 import { round, sumMacros } from './calc'
 import { MEALS, type Photo } from './types'
 
 z.config({ jitless: true })
 
-export const BACKUP_VERSION = 2
+export const BACKUP_VERSION = 1
+const TABLES = ['targets', 'foods', 'favorites', 'body', 'water', 'gyms', 'days', 'rewards', 'redemptions'] as const
+/** 會寫進備份的設定；API 金鑰刻意不在內 */
+const SETTINGS = ['profile', 'start', 'rate', 'goalReward', 'theme'] as const
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const num = z.number().min(0)
 const macros = { kcal: num, protein: num, fat: num, carbs: num }
 const id = z.string().regex(/^[\w-]{1,64}$/)
+const points = z.number().int().min(1)
 const meal = z.enum(['breakfast', 'lunch', 'dinner', 'snack'])
 const photoMeta = z.object({
-  id, date: day, kind: z.enum(['body', 'meal']), angle: z.enum(['front', 'side', 'back']).optional(), mime: z.literal('image/jpeg'),
+  id, date: day, kind: z.enum(['body', 'meal', 'weight', 'gym']), angle: z.enum(['front', 'side', 'back']).optional(), mime: z.literal('image/jpeg'),
 })
 const Backup = z.object({
-  app: z.literal('fatloss'),
+  app: z.literal('fatloss-planner'),
   version: z.number().int(),
   exportedAt: z.string(),
-  profile: z.object({
+  settings: z.object({
+    profile: z.object({
     sex: z.enum(['male', 'female']), birthYear: num, heightCm: num,
     activity: z.enum(['sedentary', 'light', 'moderate', 'high']), targetWeight: num, targetDate: day,
-  }).nullable(),
-  targets: z.array(z.object({ effectiveDate: day, water: num, ...macros })),
+    }),
+    start: day,
+    rate: num.optional(),
+    goalReward: id.optional(),
+    theme: z.object({ h: num, c: num, l: num }).optional(),
+  }),
+  targets: z.array(z.object({ effectiveDate: day, water: num, tdee: num, bmr: num, cap: num, weight: num, ...macros })),
   foods: z.array(z.object({
     id, date: day, meal, name: z.string(), createdAt: num, photoId: id.optional(), pending: z.boolean().optional(), ...macros,
     items: z.array(z.object({ name: z.string(), portion: z.string(), grams: num, kcalLow: num, kcalHigh: num, ...macros })).optional(),
   })),
   favorites: z.array(z.object({ id, name: z.string(), uses: num, ...macros })),
-  body: z.array(z.object({ date: day, weight: num.optional(), fatPct: num.optional(), waist: num.optional() })),
+  body: z.array(z.object({ date: day, weight: num.optional(), fatPct: num.optional(), waist: num.optional(), photoId: id.optional() })),
   water: z.array(z.object({ id, date: day, ml: num, createdAt: num })),
-  workouts: z.array(z.object({ id, date: day, type: z.string(), minutes: num, note: z.string() })),
-  /** 第 1 版備份沒有這兩項 */
-  rewards: z.array(z.object({ id, name: z.string(), cards: z.number().int().min(1) })).optional(),
-  redemptions: z.array(z.object({ id, name: z.string(), cards: z.number().int().min(1), date: day, createdAt: num })).optional(),
+  gyms: z.array(z.object({ id, date: day, photoId: id, createdAt: num })),
+  days: z.array(z.object({ date: day, closed: z.boolean().optional(), cheat: meal.optional(), steps: num.optional() })),
+  rewards: z.array(z.object({ id, name: z.string(), points, price: num.optional() })),
+  redemptions: z.array(z.object({ id, name: z.string(), points, date: day, createdAt: num })),
   /** null 代表快速備份，不含照片 */
   photos: z.array(photoMeta).nullable(),
 })
@@ -53,17 +63,17 @@ async function collect(withPhotos: boolean): Promise<{ data: BackupData; photos:
   return db.transaction('r', db.tables, async () => {
     const photos = withPhotos ? await db.photos.toArray() : []
     const data: BackupData = {
-      app: 'fatloss',
+      app: 'fatloss-planner',
       version: BACKUP_VERSION,
       exportedAt: new Date().toISOString(),
-      // 只取個人資料，API 金鑰絕不寫入備份
-      profile: ((await db.kv.get('profile'))?.value as BackupData['profile']) ?? null,
+      settings: Object.fromEntries((await db.kv.bulkGet([...SETTINGS])).flatMap((x) => (x ? [[x.key, x.value]] : []))) as BackupData['settings'],
       targets: await db.targets.toArray(),
       foods: await db.foods.toArray(),
       favorites: await db.favorites.toArray(),
       body: await db.body.toArray(),
       water: await db.water.toArray(),
-      workouts: await db.workouts.toArray(),
+      gyms: await db.gyms.toArray(),
+      days: await db.days.toArray(),
       rewards: await db.rewards.toArray(),
       redemptions: await db.redemptions.toArray(),
       photos: withPhotos ? photos.map(({ data: _d, ...m }) => m as z.infer<typeof photoMeta>) : null,
@@ -110,7 +120,7 @@ export async function readBackup(file: Blob): Promise<ParsedBackup> {
       return { ...m, data: b.slice().buffer as ArrayBuffer }
     })
   }
-  const lists = [data.foods, data.body, data.water, data.workouts, data.photos ?? []]
+  const lists = [data.foods, data.body, data.water, data.gyms, data.days, data.redemptions]
   const dates = lists.flatMap((l) => l.map((r) => r.date)).sort()
   return { data, photos, from: dates[0] ?? null, to: dates.at(-1) ?? null, records: dates.length }
 }
@@ -118,27 +128,19 @@ export async function readBackup(file: Blob): Promise<ParsedBackup> {
 /** 全部成功或全部不變。快速備份不動手機裡現有的照片。 */
 export function restoreBackup({ data, photos }: ParsedBackup) {
   return db.transaction('rw', db.tables, async () => {
-    const replace = [db.targets, db.foods, db.favorites, db.body, db.water, db.workouts]
-    await Promise.all(replace.map((t) => t.clear()))
-    await db.targets.bulkPut(data.targets)
-    await db.foods.bulkPut(data.foods)
-    await db.favorites.bulkPut(data.favorites)
-    await db.body.bulkPut(data.body)
-    await db.water.bulkPut(data.water)
-    await db.workouts.bulkPut(data.workouts)
-    if (data.rewards) {
-      await db.rewards.clear()
-      await db.rewards.bulkPut(data.rewards)
-    }
-    if (data.redemptions) {
-      await db.redemptions.clear()
-      await db.redemptions.bulkPut(data.redemptions)
+    for (const name of TABLES) {
+      await db.table(name).clear()
+      await db.table(name).bulkPut(data[name])
     }
     if (photos) {
       await db.photos.clear()
       await db.photos.bulkPut(photos)
     }
-    if (data.profile) await setKV('profile', data.profile)
+    for (const k of SETTINGS) {
+      const v = data.settings[k]
+      if (v !== undefined) await db.kv.put({ key: k, value: v })
+      else await db.kv.delete(k)
+    }
   })
 }
 
@@ -152,9 +154,9 @@ export const csvCell = (v: string | number | undefined) => {
 export async function makeCsv(): Promise<File[]> {
   const { data } = await collect(false)
   const foods = data.foods.filter((f) => !f.pending).sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
-  const dates = [...foods, ...data.body, ...data.water, ...data.workouts].map((r) => r.date).sort()
+  const dates = [...foods, ...data.body, ...data.water, ...data.gyms, ...data.days].map((r) => r.date).sort()
   const daily: (string | number | undefined)[][] = [
-    ['日期', '熱量kcal', '蛋白質g', '脂肪g', '碳水g', '飲水ml', '運動分鐘', '體重kg', '體脂%', '腰圍cm'],
+    ['日期', '熱量kcal', '蛋白質g', '脂肪g', '碳水g', '飲水ml', '健身次數', '步數', '體重kg', '體脂%', '腰圍cm'],
   ]
   if (dates.length) {
     for (let d = dates[0]; d <= dates.at(-1)!; d = addDays(d, 1)) {
@@ -165,7 +167,7 @@ export async function makeCsv(): Promise<File[]> {
         l.filter((x) => x.date === d).reduce((s, x) => s + (x as unknown as Record<string, number>)[k], 0) || undefined
       daily.push([
         d, ...(f.length ? [m.kcal, m.protein, m.fat, m.carbs] : [undefined, undefined, undefined, undefined]),
-        total(data.water, 'ml'), total(data.workouts, 'minutes'), b?.weight, b?.fatPct, b?.waist,
+        total(data.water, 'ml'), data.gyms.filter((x) => x.date === d).length || undefined, data.days.find((x) => x.date === d)?.steps, b?.weight, b?.fatPct, b?.waist,
       ])
     }
   }

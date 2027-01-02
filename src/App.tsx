@@ -2,16 +2,15 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { todayKey } from './lib/dates'
-import { db, getKV, setKV } from './lib/db'
-import { progress, totalMeters } from './lib/game'
-import { Icon } from './ui/common'
+import { db, getKV, loadLedger, setKV } from './lib/db'
 import { GoalSetup } from './ui/goals'
-import { Rewards } from './ui/Rewards'
+import { Points } from './ui/Points'
 import { Settings } from './ui/Settings'
+import { applyTheme, DEFAULT_THEME } from './ui/theme'
 import { Today } from './ui/Today'
 import { Trends } from './ui/Trends'
 
-const TABS = { today: '今日', stamps: '集點', trends: '趨勢', settings: '設定' } as const
+const TABS = { today: '今日', points: '點數', trends: '趨勢', settings: '設定' } as const
 type Tab = keyof typeof TABS
 
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
@@ -24,24 +23,36 @@ export function App() {
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW()
   const d = useLiveQuery(async () => ({
     profile: await getKV('profile'), skip: await getKV('skipInstall'),
-    since: (await getKV('lastBackup')) ?? (await getKV('firstUse')),
+    since: (await getKV('lastBackup')) ?? (await getKV('firstUse')), theme: (await getKV('theme')) ?? DEFAULT_THEME,
   }))
 
-  const total = useLiveQuery(async () => totalMeters(await db.foods.toArray(), await db.water.toArray(), await db.workouts.toArray(), await db.targets.toArray()))
+  const led = useLiveQuery(() => loadLedger(today), [today])
   const [toast, setToast] = useState('')
-  const seen = useRef<number>(undefined)
-  // 得到新點數時提示；第一次載入、還原或修改造成的減少不提示
+  const seen = useRef<{ earned: number; lost: number }>(undefined)
+  // 得點或扣點時提示；第一次載入、還原或大量修改不提示
   useEffect(() => {
-    if (total === undefined) return
-    const { stamps } = progress(total)
+    if (!led) return
     const before = seen.current
-    seen.current = stamps.length
-    if (before === undefined || stamps.length <= before || stamps.length - before > 6) return
-    const last = stamps.at(-1)!
-    setToast(`${last.summit ? `登頂${last.mountain}` : `到達${last.mountain} ${last.altitude.toLocaleString()} m`}，獲得 ${stamps.length - before} 點`)
-    const timer = setTimeout(() => setToast(''), 5000)
+    seen.current = { earned: led.earned, lost: led.lost }
+    if (!before) return
+    const up = led.earned - before.earned, down = led.lost - before.lost
+    const text = up > 0 && up <= 6 ? `得到 ${up} 點，目前 ${led.balance} 點` : down > 0 && down <= 6 ? `吃超過了，扣 ${down} 點，目前 ${led.balance} 點` : ''
+    if (!text) return
+    setToast(text)
+  }, [led])
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(''), 4000)
     return () => clearTimeout(timer)
-  }, [total])
+  }, [toast])
+  // 只在開啟時套用一次；調色時由設定頁直接套用，避免較慢的存檔結果蓋回舊顏色
+  const theme = d?.theme
+  const themed = useRef(false)
+  useEffect(() => {
+    if (!theme || themed.current) return
+    themed.current = true
+    applyTheme(theme)
+  }, [theme])
 
   // 放著過夜再打開時，自動換到新的一天
   useEffect(() => {
@@ -56,19 +67,19 @@ export function App() {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check) }
   }, [today])
 
-  if (!d || total === undefined) return null
-  const climb = progress(total)
+  if (!d || !led) return null
   if (!d.profile) {
     if (isIOS && !standalone && !d.skip) return <InstallGuide />
     return (
       <main>
-        <h1>設定你的減脂計畫</h1>
+        <header className="title"><h1>設定減脂計畫</h1></header>
         <p className="sub">資料只存在這支手機，之後都能修改。</p>
         <GoalSetup today={today} onDone={async (p, weight, t) => {
           navigator.storage?.persist?.().catch(() => {})
           await db.transaction('rw', db.kv, db.targets, db.body, async () => {
             await setKV('profile', p)
             await setKV('firstUse', Date.now())
+            await setKV('start', today)
             await db.targets.put({ ...t, effectiveDate: today })
             await db.body.put({ date: today, weight })
           })
@@ -77,17 +88,18 @@ export function App() {
       </main>
     )
   }
+  const go = (k: Tab) => { setTab(k); scrollTo(0, 0) }
   const backupDays = d.since ? Math.floor((Date.now() - d.since) / 86400000) : 0
   return (
     <>
       {needRefresh && <button className="update" onClick={() => updateServiceWorker(true)}>有新版本，點此更新（紀錄會保留）</button>}
-      {tab === 'today' && <Today date={date} today={today} setDate={setDate} backupDays={backupDays} climb={climb} goSettings={() => setTab('settings')} />}
-      {tab === 'stamps' && <Rewards climb={climb} today={today} />}
-      {tab === 'trends' && <Trends today={today} />}
+      {tab === 'today' && <Today date={date} today={today} setDate={setDate} backupDays={backupDays} led={led} go={go} />}
+      {tab === 'points' && <Points led={led} today={today} />}
+      {tab === 'trends' && <Trends today={today} led={led} />}
       {tab === 'settings' && <Settings today={today} onCleared={() => location.reload()} />}
       <div className="toast" role="status">{toast && <p>{toast}</p>}</div>
       <nav className="tabs" aria-label="主選單">
-        {(Object.keys(TABS) as Tab[]).map((k) => <button key={k} aria-current={k === tab ? 'page' : undefined} onClick={() => { setTab(k); scrollTo(0, 0) }}><Icon name={k} />{TABS[k]}</button>)}
+        {(Object.keys(TABS) as Tab[]).map((k) => <button key={k} aria-current={k === tab ? 'page' : undefined} onClick={() => go(k)}>{TABS[k]}</button>)}
       </nav>
     </>
   )
@@ -96,7 +108,7 @@ export function App() {
 function InstallGuide() {
   return (
     <main className="stack">
-      <h1>先加入主畫面</h1>
+      <header className="title"><h1>先加入主畫面</h1></header>
       <p>從主畫面開啟才能全螢幕使用。Safari 分頁和主畫面的資料不互通，所以請先加入，再開始記錄。</p>
       <ol className="steps">
         <li>點 Safari 的分享按鈕（方框加向上箭頭）。</li>

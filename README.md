@@ -1,13 +1,15 @@
 # 減脂追蹤
 
-個人用的 iPhone 主畫面網頁 app（PWA）。紀錄、照片與 API 金鑰只存在手機的 IndexedDB，沒有後端。
+方格手帳風格、 iPhone 主畫面網頁 app（PWA）。紀錄、照片與 API 金鑰只存在手機的 IndexedDB，沒有後端。
 只有按下「AI 評估」時，該張餐點照與補充說明會傳給 Claude API。
+
+規則與設計見 `docs/點數制規劃.md`。點數由紀錄推算（`src/lib/game.ts`），不另存總數。
 
 ## 指令
 
     npm install
     npm run dev        # 開發
-    npm test           # 計算、備份測試
+    npm test           # 點數、計算、備份測試
     npm run build      # 輸出到 dist/
     npm run test:e2e   # 瀏覽器測試（先 build；首次需 npx playwright install webkit chromium）
 
