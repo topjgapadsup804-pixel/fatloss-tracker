@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
 import type { Body, Day, Favorite, Food, Gym, Meal, Photo, Profile, Redemption, Reward, Target, Theme, Water } from './types'
+import { calibrate, CALIBRATE, targetFor, type Calibration, type Point } from './calc'
 import { addDays, weekStart } from './dates'
 import { ledger, type Ledger } from './game'
 
@@ -67,6 +68,20 @@ export async function loadLedger(today: string): Promise<Ledger> {
     getKV('start'), db.foods.toArray(), db.gyms.toArray(), db.days.toArray(), db.targets.toArray(), db.redemptions.toArray(),
   ])
   return ledger({ start: start ?? today, foods, gyms, days, targets, redemptions })
+}
+
+export const weightPoints = (body: Body[]): Point[] =>
+  body.filter((b) => b.weight !== undefined).map((b) => ({ date: b.date, value: b.weight! }))
+
+/** 依最近 28 天的紀錄估算實際 TDEE */
+export async function loadCalibration(today: string): Promise<Calibration | undefined> {
+  const from = addDays(today, -CALIBRATE.days)
+  const [foods, days, body, targets] = await Promise.all([
+    db.foods.where('date').between(from, today).toArray(), db.days.where('date').between(from, today).toArray(),
+    db.body.where('date').between(from, today).toArray(), db.targets.toArray(),
+  ])
+  const current = targetFor(targets, today)
+  return current && calibrate({ points: weightPoints(body), foods, days, today, current })
 }
 
 /** 更新當天身體數據；欄位為 undefined 時清除，全空則刪除該日。 */

@@ -1,5 +1,5 @@
 import { addDays, diffDays } from './dates'
-import type { Activity, AiItem, Energy, Macros, Profile, Target } from './types'
+import type { Activity, AiItem, Day, Energy, Food, Macros, Profile, Target } from './types'
 
 export const KCAL_PER_KG = 7700
 export const ACTIVITY: Record<Activity, { label: string; factor: number }> = {
@@ -123,6 +123,50 @@ export function average(points: Point[], from: string, to: string): number | nul
   return v.length ? v.reduce((s, p) => s + p.value, 0) / v.length : null
 }
 
+/** 計算用的體重：最後一次量測往前 7 天的平均，避開單日水分波動。 */
+export function steadyWeight(points: Point[]): number | undefined {
+  const last = movingAverage(points).at(-1)
+  return last && round(last.value, 1)
+}
+
+/** 線性趨勢：每天變化量 slope，以及 today 當天的推估值 now */
+function trend(points: Point[], today: string) {
+  const xs = points.map((p) => diffDays(today, p.date))
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length
+  const my = points.reduce((a, p) => a + p.value, 0) / points.length
+  const slope =
+    xs.reduce((s, x, i) => s + (x - mx) * (points[i].value - my), 0) /
+    xs.reduce((s, x) => s + (x - mx) ** 2, 0)
+  return { slope, now: my - slope * mx }
+}
+
+/** 校正 TDEE 的條件：看 28 天，涵蓋一次生理週期的水分變化 */
+export const CALIBRATE = { days: 28, closed: 24, weighPerWeek: 3, minDiff: 100 }
+export type Calibration =
+  | { kind: 'insufficient'; closed: number; weeks: number }
+  /** 低於基礎代謝或高得不合理，多半是漏記 */
+  | { kind: 'odd' }
+  | { kind: 'ok'; tdee: number; intake: number; change: number; /** 與目前設定差距夠大才建議 */ suggest: boolean }
+
+/** 由實際飲食與體重趨勢反推 TDEE。今天還沒過完，只看到昨天；未結算的日子不列入平均。 */
+export function calibrate(r: { points: Point[]; foods: Food[]; days: Day[]; today: string; current: Energy }): Calibration {
+  const from = addDays(r.today, -CALIBRATE.days)
+  const inside = (d: string) => d >= from && d < r.today
+  const byDate = new Map<string, Food[]>()
+  for (const f of r.foods) if (inside(f.date)) byDate.set(f.date, [...(byDate.get(f.date) ?? []), f])
+  const intakes = r.days
+    .filter((d) => d.closed && byDate.has(d.date) && !byDate.get(d.date)!.some((f) => f.pending))
+    .map((d) => sumMacros(byDate.get(d.date)!).kcal)
+  const points = r.points.filter((p) => inside(p.date))
+  const weeks = [0, 1, 2, 3].filter((w) => points.filter((p) => Math.floor(diffDays(from, p.date) / 7) === w).length >= CALIBRATE.weighPerWeek).length
+  if (intakes.length < CALIBRATE.closed || weeks < 4) return { kind: 'insufficient', closed: intakes.length, weeks }
+  const intake = intakes.reduce((a, b) => a + b, 0) / intakes.length
+  const { slope } = trend(points, r.today)
+  const tdee = round((intake - slope * KCAL_PER_KG) / 10) * 10
+  if (tdee < r.current.bmr || tdee > r.current.bmr * 2.5) return { kind: 'odd' }
+  return { kind: 'ok', tdee, intake: round(intake), change: slope * CALIBRATE.days, suggest: Math.abs(tdee - r.current.tdee) >= CALIBRATE.minDiff }
+}
+
 export type Forecast =
   | { kind: 'insufficient' }
   | { kind: 'reached' }
@@ -134,13 +178,7 @@ export function forecast(points: Point[], goal: number, today: string): Forecast
   const recent = points.filter((p) => p.date > addDays(today, -28) && p.date <= today)
   recent.sort((a, b) => a.date.localeCompare(b.date))
   if (recent.length < 5 || diffDays(recent[0].date, recent.at(-1)!.date) < 13) return { kind: 'insufficient' }
-  const xs = recent.map((p) => diffDays(today, p.date))
-  const mx = xs.reduce((a, b) => a + b, 0) / xs.length
-  const my = recent.reduce((a, p) => a + p.value, 0) / recent.length
-  const slope =
-    xs.reduce((s, x, i) => s + (x - mx) * (recent[i].value - my), 0) /
-    xs.reduce((s, x) => s + (x - mx) ** 2, 0)
-  const now = my - slope * mx
+  const { slope, now } = trend(recent, today)
   if (now <= goal) return { kind: 'reached' }
   const days = Math.ceil((goal - now) / slope)
   if (slope >= -0.005 || days > 365 * 3) return { kind: 'notLosing' }

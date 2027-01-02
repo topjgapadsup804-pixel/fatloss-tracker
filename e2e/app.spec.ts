@@ -224,6 +224,32 @@ test('體態照預設模糊，可在趨勢頁比較', async ({ page }) => {
   await expect(page.getByText('60.0 kg', { exact: true }).first()).toBeVisible()
 })
 
+test('重算用 7 日平均體重；校正 TDEE 後過去點數不變', async ({ page }) => {
+  await setup(page)
+  const past = Array.from({ length: 28 }, (_, i) => i + 1)
+  await seed(page, {
+    kv: [{ key: 'start', value: day(28) }],
+    targets: [{ effectiveDate: day(28), kcal: 1500, protein: 99, fat: 42, carbs: 180, water: 1800, tdee: 1772, bmr: 1289, cap: 483, weight: 60 }],
+    foods: past.map((i) => ({ id: 'f' + i, date: day(i), meal: 'lunch', name: '便當', kcal: 1300, protein: 10, fat: 0, carbs: 0, createdAt: 1 })),
+    days: past.map((i) => ({ date: day(i), closed: true })),
+    body: [{ date: day(0), weight: 61.5 }, ...past.map((i) => ({ date: day(i), weight: 60 + 0.04 * i }))],
+  })
+  await expect(page.getByRole('button', { name: '26 點', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /建議校正 TDEE/ }).click()
+  await page.getByRole('button', { name: /個人資料與目標體重/ }).click()
+  await expect(page.getByLabel('目前體重')).toHaveValue('60.3')
+  await page.getByRole('button', { name: '關閉' }).click()
+  await page.getByRole('button', { name: /用體重校正 TDEE/ }).click()
+  await expect(page.getByText('−1.1 kg')).toBeVisible()
+  await page.screenshot({ path: 'test-results/shots/calibrate.png' })
+  await page.getByRole('button', { name: '改用 1,610 kcal' }).click()
+  await expect(page.getByRole('button', { name: /每日目標與 TDEE.*1,500／1,610/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /用體重校正 TDEE.*不用調整/ })).toBeVisible()
+  await page.getByRole('button', { name: '今日', exact: true }).click()
+  await expect(page.getByRole('button', { name: '26 點', exact: true })).toBeVisible()
+  await expect(page.getByText('建議校正 TDEE')).toBeHidden()
+})
+
 test('備份、清除、還原', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: undefined }))
   page.on('dialog', (d) => d.accept())

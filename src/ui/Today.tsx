@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { average, parseNum, sumMacros, targetFor } from '../lib/calc'
 import { addDays, diffDays, label, short, weekday, weekStart } from '../lib/dates'
-import { cheatOfWeek, db, deleteGym, getKV, newId, saveBody, saveBodyPhoto, saveDay, saveGym, saveWeightPhoto, setCheat } from '../lib/db'
+import { cheatOfWeek, db, deleteGym, getKV, loadCalibration, newId, saveBody, saveBodyPhoto, saveDay, saveGym, saveWeightPhoto, setCheat } from '../lib/db'
 import { DEFICIT_STEP, OVER_STEP, parseSteps, WALK_STEP, weeksTo, type Kind, type Ledger } from '../lib/game'
 import { ANGLES, MEALS, type Angle, type Body, type Food, type Gym, type Meal } from '../lib/types'
 import { errorText, Field, fmt, kg, PhotoImg, PhotoPicker, PrivatePhoto, Row, Sheet, Stamp, Thumb } from './common'
@@ -16,7 +16,7 @@ export function Today(props: { date: string; today: string; setDate: (d: string)
   const [error, setError] = useState('')
   const yesterday = addDays(date, -1)
   const d = useLiveQuery(async () => {
-    const [targets, foods, water, gyms, day, body, lastWaist, weights, bodyPhotos, cheat, goalId, rewards, prevFoods, prevDay] = await Promise.all([
+    const [targets, foods, water, gyms, day, body, lastWaist, weights, bodyPhotos, cheat, goalId, rewards, prevFoods, prevDay, calibration] = await Promise.all([
       db.targets.toArray(),
       db.foods.where('date').equals(date).sortBy('createdAt'),
       db.water.where('date').equals(date).sortBy('createdAt'),
@@ -27,10 +27,10 @@ export function Today(props: { date: string; today: string; setDate: (d: string)
       db.body.where('date').belowOrEqual(date).filter((b) => b.weight !== undefined).toArray(),
       db.photos.where('kind').equals('body').toArray(),
       cheatOfWeek(date), getKV('goalReward'), db.rewards.toArray(),
-      db.foods.where('date').equals(yesterday).count(), db.days.get(yesterday),
+      db.foods.where('date').equals(yesterday).count(), db.days.get(yesterday), loadCalibration(today),
     ])
-    return { targets, foods, water, gyms, day, body, lastWaist, weights, cheat, prevOpen: prevFoods > 0 && !prevDay?.closed, goal: rewards.find((r) => r.id === goalId), lastPhoto: bodyPhotos.map((p) => p.date).sort().at(-1) }
-  }, [date])
+    return { targets, foods, water, gyms, day, body, lastWaist, weights, cheat, calibration, prevOpen: prevFoods > 0 && !prevDay?.closed, goal: rewards.find((r) => r.id === goalId), lastPhoto: bodyPhotos.map((p) => p.date).sort().at(-1) }
+  }, [date, today])
   if (!d) return null
 
   const t = targetFor(d.targets, date)!
@@ -49,6 +49,7 @@ export function Today(props: { date: string; today: string; setDate: (d: string)
   const cheatText = d.day?.cheat ? `今天${MEALS[d.day.cheat]}` : d.cheat ? `本週 ${short(d.cheat.date)} 已使用` : '本週還有 1 次'
   const avg = average(d.weights.map((b) => ({ date: b.date, value: b.weight! })), addDays(date, -6), date)
   const weeks = d.goal && weeksTo(d.goal.points, led, today)
+  const suggestTdee = d.calibration?.kind === 'ok' && d.calibration.suggest
   const close = () => setOpen(undefined)
 
   const settle = async () => {
@@ -107,7 +108,8 @@ export function Today(props: { date: string; today: string; setDate: (d: string)
         {isToday && weekStart(today) === today && led.start < today && <Row label="上週回顧" value="查看" onClick={() => props.go('trends')} />}
         <Row label="體態照" value={isToday && (!d.lastPhoto || diffDays(d.lastPhoto, today) >= 14) ? '滿 2 週沒拍' : '查看'} onClick={() => setOpen({ kind: 'photos' })} />
         <Row label="腰圍與體脂" value={isToday && (!d.lastWaist || diffDays(d.lastWaist.date, today) >= 7) ? '這週還沒量' : '查看'} onClick={() => setOpen({ kind: 'body' })} />
-        {isToday && avg !== null && Math.abs(avg - t.weight) >= 2 && <Row label="體重變了，重算 TDEE" value="前往設定" onClick={() => props.go('settings')} />}
+        {isToday && suggestTdee && <Row label="建議校正 TDEE" value="前往設定" onClick={() => props.go('settings')} />}
+        {isToday && !suggestTdee && avg !== null && Math.abs(avg - t.weight) >= 2 && <Row label="體重變了，重算 TDEE" value="前往設定" onClick={() => props.go('settings')} />}
         {props.backupDays > 7 && <Row label="備份" value={`${props.backupDays} 天沒備份`} onClick={() => props.go('settings')} />}
       </section>
 

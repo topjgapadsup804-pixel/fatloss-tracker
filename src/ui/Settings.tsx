@@ -1,15 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { ParsedBackup } from '../lib/backup'
-import { energy, parseNum, targetFor } from '../lib/calc'
-import { clearAll, db, DEFAULT_RATE, getKV, setKV, type AiModel } from '../lib/db'
-import type { Theme } from '../lib/types'
+import { CALIBRATE, energy, parseNum, steadyWeight, targetFor, type Calibration } from '../lib/calc'
+import { clearAll, db, DEFAULT_RATE, getKV, loadCalibration, setKV, weightPoints, type AiModel } from '../lib/db'
+import type { Target, Theme } from '../lib/types'
 import { Choices, errorText, Field, fmt, kg, Row, Sheet } from './common'
 import { GoalSetup, TargetForm } from './goals'
 import { applyTheme, DEFAULT_THEME, THEMES } from './theme'
 import { StepsGuide } from './Today'
 
-type Open = 'profile' | 'targets' | 'favorites' | 'ai' | 'rate' | 'theme' | 'steps'
+type Open = 'profile' | 'targets' | 'calibrate' | 'favorites' | 'ai' | 'rate' | 'theme' | 'steps'
 type Ready = { files: File[]; what: string; backup: boolean }
 
 export function Settings({ today, onCleared }: { today: string; onCleared: () => void }) {
@@ -24,7 +24,7 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
   const d = useLiveQuery(async () => ({
     profile: await getKV('profile'), last: await getKV('lastBackup'), hasKey: !!(await getKV('apiKey')),
     target: targetFor(await db.targets.toArray(), today), favorites: await db.favorites.toArray(),
-    weight: (await db.body.orderBy('date').filter((b) => b.weight !== undefined).last())?.weight,
+    weight: steadyWeight(weightPoints(await db.body.toArray())), calibration: await loadCalibration(today),
     photos: await db.photos.count(), rate: (await getKV('rate')) ?? DEFAULT_RATE, theme: (await getKV('theme')) ?? DEFAULT_THEME,
   }), [today])
   if (!d) return null
@@ -41,6 +41,7 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
       <section>
         <Row label="個人資料與目標體重" value={d.profile && `${kg(d.profile.targetWeight)} kg`} onClick={() => setOpen('profile')} />
         <Row label="每日目標與 TDEE" value={`${fmt(d.target?.kcal ?? 0)}／${fmt(d.target?.tdee ?? 0)} kcal`} onClick={() => setOpen('targets')} />
+        <Row label="用體重校正 TDEE" value={calibrationText(d.calibration)} onClick={() => setOpen('calibrate')} />
         <Row label="1 點等於" value={`NT$${fmt(d.rate)}`} onClick={() => setOpen('rate')} />
         <Row label="顏色" value={<><i className="dot" />{themeName(d.theme)}</>} onClick={() => setOpen('theme')} />
         <Row label="AI 評估" value={d.hasKey ? '已設定金鑰' : '尚未設定'} onClick={() => setOpen('ai')} />
@@ -129,6 +130,12 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
           <TargetForm initial={d.target} submit="儲存" onSubmit={async (t) => { await db.targets.put({ ...t, ...energy(d.profile!, d.weight ?? d.target!.weight, today, t.tdee), effectiveDate: today }); close() }} />
         </Sheet>
       )}
+      {open === 'calibrate' && d.calibration && d.target && (
+        <CalibrateSheet c={d.calibration} target={d.target} onClose={close} onApply={async (tdee) => {
+          await db.targets.put({ ...d.target!, ...energy(d.profile!, d.weight ?? d.target!.weight, today, tdee), effectiveDate: today })
+          close()
+        }} />
+      )}
       {open === 'favorites' && (
         <Sheet title="常吃清單" onClose={close}>
           {!d.favorites.length && <p className="sub">新增飲食時勾選「加入常吃清單」，就會出現在這裡。</p>}
@@ -144,6 +151,34 @@ export function Settings({ today, onCleared }: { today: string; onCleared: () =>
 }
 
 const themeName = (t: Theme) => Object.entries(THEMES).find(([, x]) => x.h === t.h && x.c === t.c && x.l === t.l)?.[0] ?? '自己調的顏色'
+
+const calibrationText = (c?: Calibration) =>
+  c?.kind === 'ok' ? (c.suggest ? `建議 ${fmt(c.tdee)} kcal` : '不用調整') : c?.kind === 'odd' ? '請檢查紀錄' : '資料不足'
+
+function CalibrateSheet({ c, target, onApply, onClose }: { c: Calibration; target: Target; onApply: (tdee: number) => void; onClose: () => void }) {
+  return (
+    <Sheet title="用體重校正 TDEE" onClose={onClose} footer={c.kind === 'ok' && c.suggest && <button className="btn" onClick={() => onApply(c.tdee)}>改用 {fmt(c.tdee)} kcal</button>}>
+      <p>公式算的 TDEE 是估計值。用最近 {CALIBRATE.days} 天實際吃的熱量和體重趨勢反推，會更接近你的狀況。</p>
+      {c.kind === 'insufficient' && <>
+        <dl className="lines">
+          <div><dt>已結算</dt><dd>{c.closed}／{CALIBRATE.closed} 天</dd></div>
+          <div><dt>一週量 {CALIBRATE.weighPerWeek} 次體重</dt><dd>{c.weeks}／4 週</dd></div>
+        </dl>
+        <p className="sub">兩項都達到後就會計算，只看最近 {CALIBRATE.days} 天，不含今天。</p>
+      </>}
+      {c.kind === 'odd' && <p className="notice">算出來的數字不合理，可能有漏記或輸入錯誤，這次先不建議調整。</p>}
+      {c.kind === 'ok' && <>
+        <dl className="lines">
+          <div><dt>平均每天吃</dt><dd>{fmt(c.intake)} kcal</dd></div>
+          <div><dt>4 週體重趨勢</dt><dd>{c.change > 0.049 ? '+' : c.change < -0.049 ? '−' : ''}{fmt(Math.abs(c.change), 1)} kg</dd></div>
+          <div><dt>估算 TDEE</dt><dd>{fmt(c.tdee)} kcal</dd></div>
+          <div><dt>目前設定</dt><dd>{fmt(target.tdee)} kcal</dd></div>
+        </dl>
+        <p className="sub">{c.suggest ? '從今天起生效，過去的點數不變。每日熱量目標不會跟著改，需要時可到「每日目標與 TDEE」調整。' : `和目前設定相差不到 ${CALIBRATE.minDiff} kcal，在誤差範圍內，不用改。`}</p>
+      </>}
+    </Sheet>
+  )
+}
 
 function RateSheet({ rate, onClose }: { rate: number; onClose: () => void }) {
   const [raw, setRaw] = useState(String(rate))

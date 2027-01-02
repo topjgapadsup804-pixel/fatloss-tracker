@@ -45,6 +45,7 @@ export function ProfileForm(props: { initial?: Profile; weight?: number; today: 
         <Field label="目前體重" unit="kg" value={weight} onChange={setWeight} invalid={tried && bad(v.weight)} />
         <Field label="目標體重" unit="kg" value={goal} onChange={setGoal} invalid={tried && bad(v.goal)} />
       </div>
+      {props.weight !== undefined && <p className="sub">目前體重已帶入 7 日平均，避免單日浮動影響計算。</p>}
       <Field label="目標日期" type="date" min={addDays(props.today, 1)} value={date} onChange={setDate} invalid={tried && dateBad} />
       <label className="field"><span>平常活動量</span>
         <select value={activity} onChange={(e) => setActivity(e.target.value as Activity)}>

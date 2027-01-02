@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { bmr, forecast, movingAverage, parseNum, plan, scaleItem, targetFor } from '../src/lib/calc'
+import { bmr, calibrate, forecast, movingAverage, parseNum, plan, scaleItem, steadyWeight, targetFor } from '../src/lib/calc'
 import { addDays, diffDays, label, toKey } from '../src/lib/dates'
-import type { Profile, Target } from '../src/lib/types'
+import type { Food, Profile, Target } from '../src/lib/types'
 
 const profile: Profile = { sex: 'male', birthYear: 1987, heightCm: 175, activity: 'light', targetWeight: 72, targetDate: '2027-06-01' }
 
@@ -64,6 +64,38 @@ describe('趨勢', () => {
     expect(forecast(series(21, 0.1), 72, '2027-01-21').kind).toBe('notLosing')
     expect(forecast(series(21, -0.5), 72, '2027-01-21').kind).toBe('reached')
   })
+})
+
+describe('體重浮動與 TDEE 校正', () => {
+  const today = '2027-02-01'
+  const ago = (i: number) => addDays(today, -i)
+  const all = Array.from({ length: 28 }, (_, i) => i + 1)
+  const foods = all.map((i) => ({ id: 'f' + i, date: ago(i), kcal: 1800, protein: 0, fat: 0, carbs: 0 }) as Food)
+  const days = all.map((i) => ({ date: ago(i), closed: true }))
+  const points = all.map((i) => ({ date: ago(i), value: 75 + (1.2 / 28) * i }))
+  const current = { tdee: 2280, bmr: 1660, cap: 620, weight: 76 }
+  const run = (o: object = {}) => calibrate({ points, foods, days, today, current, ...o })
+
+  it('取最後 7 天平均，單日水腫影響小', () => {
+    expect(steadyWeight([])).toBeUndefined()
+    expect(steadyWeight([1, 2, 3, 4, 5, 6, 7].map((i) => ({ date: ago(7 - i), value: i === 7 ? 62 : 60 })))).toBe(60.3)
+  })
+  it('吃 1,800、4 週降 1.2 kg，實際 TDEE 2,130', () => expect(run()).toMatchObject({ kind: 'ok', tdee: 2130, intake: 1800, suggest: true }))
+  it('差距不到 100 不建議', () => expect(run({ current: { ...current, tdee: 2200 } })).toMatchObject({ tdee: 2130, suggest: false }))
+  it('今天和 28 天前的紀錄不影響', () => {
+    const extra = [0, 29].map((i) => ({ ...foods[0], id: 'x' + i, date: ago(i), kcal: 9000 }))
+    expect(run({ foods: [...foods, ...extra], days: [...days, { date: ago(0), closed: true }, { date: ago(29), closed: true }], points: [...points, { date: ago(0), value: 90 }] })).toEqual(run())
+  })
+  it('結算滿 24 天才算，未結算與待評估的日子不算', () => {
+    expect(run({ days: days.slice(4) }).kind).toBe('ok')
+    expect(run({ days: days.slice(5) })).toEqual({ kind: 'insufficient', closed: 23, weeks: 4 })
+    expect(run({ foods: foods.map((f, i) => (i < 5 ? { ...f, pending: true } : f)) })).toMatchObject({ kind: 'insufficient', closed: 23 })
+  })
+  it('每週都要量 3 次', () => {
+    expect(run({ points: points.filter((_, i) => i % 7 < 3) }).kind).toBe('ok')
+    expect(run({ points: points.filter((_, i) => i >= 5) })).toMatchObject({ kind: 'insufficient', weeks: 3 })
+  })
+  it('低於基礎代謝時不建議', () => expect(run({ foods: foods.map((f) => ({ ...f, kcal: 900 })) }).kind).toBe('odd'))
 })
 
 it('份量等比例重算', () => {
